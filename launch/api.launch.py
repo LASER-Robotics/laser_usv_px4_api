@@ -7,6 +7,7 @@ from launch.substitutions import PathJoinSubstitution, LaunchConfiguration
 from launch.actions import RegisterEventHandler, EmitEvent
 
 from launch_ros.actions import LifecycleNode, Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 from launch.events import matches_action
@@ -51,6 +52,22 @@ def generate_launch_description():
         )
     )
 
+    declared_arguments.append(
+        DeclareLaunchArgument(
+            'external_odometry_topic',
+            default_value='external_odometry',
+            description='ROS topic supplying external nav_msgs/msg/Odometry.'
+        )
+    )
+
+    declared_arguments.append(
+        DeclareLaunchArgument(
+            'external_odometry_twist_in_world_frame',
+            default_value='false',
+            description='Set true when the input twist is in world ENU, as in Gazebo P3D.'
+        )
+    )
+
     api_file = LaunchConfiguration('api_file')
     # namespace_arg = LaunchConfiguration('namespace')
 
@@ -60,17 +77,23 @@ def generate_launch_description():
         name='px4_api',
         namespace=namespace_env,
         output='screen',
-        parameters=[api_file,{'use_sim_time': LaunchConfiguration('use_sim_time')}],
+        parameters=[api_file, {
+            'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'external_odometry.twist_in_world_frame': ParameterValue(
+                LaunchConfiguration('external_odometry_twist_in_world_frame'), value_type=bool),
+        }],
         remappings=[
             ('fmu/in/trajectory_setpoint', ['/', namespace_env, '/fmu/in/trajectory_setpoint']),
             ('fmu/in/vehicle_command',      ['/', namespace_env, '/fmu/in/vehicle_command']),
             ('fmu/in/offboard_control_mode', ['/', namespace_env, '/fmu/in/offboard_control_mode']),
             ('fmu/in/actuator_motors',      ['/', namespace_env, '/fmu/in/actuator_motors']),
+            ('fmu/in/vehicle_visual_odometry', ['/', namespace_env, '/fmu/in/vehicle_visual_odometry']),
             ('fmu/out/actuator_motors',     ['/', namespace_env, '/fmu/out/actuator_motors']),
             ('fmu/out/sensor_combined',     ['/', namespace_env, '/fmu/out/sensor_combined']),
             ('fmu/out/vehicle_odometry',    ['/', namespace_env, '/fmu/out/vehicle_odometry']),
             ('fmu/out/vehicle_control_mode', ['/', namespace_env, '/fmu/out/vehicle_control_mode']),
             ('odometry',                    ['/', namespace_env, '/odometry']),
+            ('external_odometry',           LaunchConfiguration('external_odometry_topic')),
             ('imu',                         ['/', namespace_env, '/imu']),
             ('actuators',                   ['/', namespace_env, '/actuators']),
             ('arm',                         ['/', namespace_env, '/px4_api/arm']),

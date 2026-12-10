@@ -59,6 +59,11 @@ private:
 
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Odometry>::SharedPtr pub_odometry_;
 
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_external_odometry_;
+  rclcpp_lifecycle::LifecyclePublisher<px4_msgs::msg::VehicleOdometry>::SharedPtr pub_visual_odometry_;
+  bool external_odometry_twist_in_world_frame_{false};
+  void subExternalOdometry(const nav_msgs::msg::Odometry &msg);
+
 	// vehicle_command
   rclcpp_lifecycle::LifecyclePublisher<px4_msgs::msg::VehicleCommand>::SharedPtr pub_vehicle_command_;
  	void pubVehicleCommand(int command, float param1 = 0.0, float param2 = 0.0, float param3 = 0.0, float param4 = 0.0, float param5 = 0.0, float param6 = 0.0, float param7 = 0.0);

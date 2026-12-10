@@ -1,10 +1,30 @@
 #include "laser_usv_px4_api/api_node.hpp"
 
+#include <array>
+#include <cmath>
+#include <limits>
+
 namespace laser_usv_px4_api
 {
+namespace
+{
+// PX4 uses NaN for unknown vectors and variances.
+std::array<float, 3> toPx4Vector(const Eigen::Vector3d &vector)
+{
+  const Eigen::Vector3f values = vector.cast<float>();
+  if (!values.allFinite()) {
+    const float unknown = std::numeric_limits<float>::quiet_NaN();
+    return {unknown, unknown, unknown};
+  }
+  return {values.x(), values.y(), values.z()};
+}
+} // namespace
+
 // ApiNode() <<< 
 ApiNode::ApiNode(const rclcpp::NodeOptions &options) : rclcpp_lifecycle::LifecycleNode("api_node", "", options) {
   RCLCPP_INFO(get_logger(), "Creating");
+
+  declare_parameter("external_odometry.twist_in_world_frame", false);
 
 	declare_parameter("rate.pub_offboard_control_mode", rclcpp::ParameterValue(100.0));
 	declare_parameter("rate.pub_actuator_motors", rclcpp::ParameterValue(500.0));
@@ -71,6 +91,7 @@ CallbackReturn ApiNode::on_activate([[maybe_unused]] const rclcpp_lifecycle::Sta
 
   pub_imu_->on_activate();
   pub_odometry_->on_activate();
+  pub_visual_odometry_->on_activate();
 	pub_vehicle_command_->on_activate();
 	pub_offboard_control_mode_->on_activate();
 	pub_actuator_motors_->on_activate();
@@ -87,6 +108,7 @@ CallbackReturn ApiNode::on_deactivate([[maybe_unused]] const rclcpp_lifecycle::S
 
   pub_imu_->on_deactivate();
   pub_odometry_->on_deactivate();
+  pub_visual_odometry_->on_deactivate();
 	pub_vehicle_command_->on_deactivate();
 	pub_offboard_control_mode_->on_deactivate();
 	pub_actuator_motors_->on_deactivate();
@@ -103,12 +125,14 @@ CallbackReturn ApiNode::on_cleanup([[maybe_unused]] const rclcpp_lifecycle::Stat
 
   pub_imu_.reset();
   pub_odometry_.reset();
+  pub_visual_odometry_.reset();
 	pub_vehicle_command_.reset();
 	pub_offboard_control_mode_.reset();
 	pub_actuator_motors_.reset();
 
   sub_sensor_combined_.reset();
   sub_odometry_.reset();
+  sub_external_odometry_.reset();
   sub_vehicle_control_mode_.reset();
 
 	tmr_pub_offboard_control_mode_->reset();
@@ -127,6 +151,7 @@ CallbackReturn ApiNode::on_shutdown([[maybe_unused]] const rclcpp_lifecycle::Sta
 
 // getParameters() <<<
 void ApiNode::getParameters() {
+  get_parameter("external_odometry.twist_in_world_frame", external_odometry_twist_in_world_frame_);
 
 	get_parameter("rate.pub_offboard_control_mode", _rate_pub_offboard_control_mode_);
 	get_parameter("rate.pub_actuator_motors", _rate_pub_actuator_motors_);
@@ -158,6 +183,11 @@ void ApiNode::configPubSub() {
 
   pub_imu_ = this->create_publisher<sensor_msgs::msg::Imu>("imu", 10);
   pub_odometry_ = this->create_publisher<nav_msgs::msg::Odometry>("odometry", 10);
+  sub_external_odometry_ = this->create_subscription<nav_msgs::msg::Odometry>(
+    "external_odometry", rclcpp::SensorDataQoS(),
+    std::bind(&ApiNode::subExternalOdometry, this, std::placeholders::_1));
+  pub_visual_odometry_ = this->create_publisher<px4_msgs::msg::VehicleOdometry>(
+    "fmu/in/vehicle_visual_odometry", 10);
 	pub_vehicle_command_ = this->create_publisher<px4_msgs::msg::VehicleCommand>("fmu/in/vehicle_command", 10);
 	pub_offboard_control_mode_ = this->create_publisher<px4_msgs::msg::OffboardControlMode>("fmu/in/offboard_control_mode", 10);
 	pub_actuator_motors_ = this->create_publisher<px4_msgs::msg::ActuatorMotors>("fmu/in/actuator_motors", 10);
@@ -256,7 +286,7 @@ void ApiNode::subOdometry(const px4_msgs::msg::VehicleOdometry::SharedPtr msg)
 
 	nav_msgs::msg::Odometry odom{};
   odom.header.stamp = get_clock()->now();
-  odom.header.frame_id = "base_link";
+  odom.header.frame_id = "world";
   odom.child_frame_id = "base_link";
 
   Eigen::Vector3d ned_to_enu_tf(msg->position[0],
@@ -313,6 +343,77 @@ void ApiNode::subOdometry(const px4_msgs::msg::VehicleOdometry::SharedPtr msg)
 }
 
 // >>>
+
+// subExternalOdometry() <<<
+void ApiNode::subExternalOdometry(const nav_msgs::msg::Odometry &msg)
+{
+  if (!is_active_) {
+    return;
+  }
+
+  const auto now_us = get_clock()->now().nanoseconds() / 1000;
+  if (now_us <= 0 || msg.header.stamp.sec < 0) {
+    return;
+  }
+  const auto sample_us = rclcpp::Time(msg.header.stamp).nanoseconds() / 1000;
+
+  using VehicleOdometry = px4_msgs::msg::VehicleOdometry;
+  VehicleOdometry odom{};
+  odom.timestamp = now_us;
+  odom.timestamp_sample = sample_us > 0 ? sample_us : now_us;
+  odom.pose_frame = VehicleOdometry::POSE_FRAME_NED;
+
+  const auto &position = msg.pose.pose.position;
+  odom.position = toPx4Vector(enuToNed({position.x, position.y, position.z}));
+  const auto &pose_covariance = msg.pose.covariance;
+  odom.position_variance = toPx4Vector({pose_covariance[7], pose_covariance[0], pose_covariance[14]});
+
+  const auto &twist = msg.twist.twist;
+  const Eigen::Vector3d linear_velocity(twist.linear.x, twist.linear.y, twist.linear.z);
+  const Eigen::Vector3d angular_velocity(twist.angular.x, twist.angular.y, twist.angular.z);
+  const auto &twist_covariance = msg.twist.covariance;
+  const float unknown = std::numeric_limits<float>::quiet_NaN();
+  odom.angular_velocity.fill(unknown);
+
+  if (external_odometry_twist_in_world_frame_) {
+    odom.velocity_frame = VehicleOdometry::VELOCITY_FRAME_NED;
+    odom.velocity = toPx4Vector(enuToNed(linear_velocity));
+    odom.velocity_variance =
+      toPx4Vector({twist_covariance[7], twist_covariance[0], twist_covariance[14]});
+  } else {
+    odom.velocity_frame = VehicleOdometry::VELOCITY_FRAME_BODY_FRD;
+    odom.velocity = toPx4Vector(frdToFlu(linear_velocity));
+    odom.velocity_variance =
+      toPx4Vector({twist_covariance[0], twist_covariance[7], twist_covariance[14]});
+    odom.angular_velocity = toPx4Vector(frdToFlu(angular_velocity));
+  }
+
+  const auto &orientation = msg.pose.pose.orientation;
+  const Eigen::Quaterniond flu_to_enu(orientation.w, orientation.x, orientation.y, orientation.z);
+  const double orientation_norm = flu_to_enu.norm();
+  odom.q.fill(unknown);
+  odom.orientation_variance.fill(unknown);
+  if (std::isfinite(orientation_norm) && orientation_norm > 1e-6) {
+    const Eigen::Quaterniond body_to_world = flu_to_enu.normalized();
+    const Eigen::Quaternionf frd_to_ned = enuToNedOrientation(body_to_world).normalized().cast<float>();
+    odom.q = {frd_to_ned.w(), frd_to_ned.x(), frd_to_ned.y(), frd_to_ned.z()};
+
+    // ROS pose covariance uses fixed world axes. PX4 reports attitude variance in body FRD.
+    const Eigen::Quaterniond enu_to_body_frd = frd_flu_rotation_ * body_to_world.conjugate();
+    const Eigen::Matrix3d rotation = enu_to_body_frd.toRotationMatrix();
+    const Eigen::Map<const Eigen::Matrix<double, 6, 6, Eigen::RowMajor>> covariance(
+      pose_covariance.data());
+    const Eigen::Matrix3d attitude_covariance = rotation * covariance.bottomRightCorner<3, 3>() *
+      rotation.transpose();
+    odom.orientation_variance = toPx4Vector(attitude_covariance.diagonal());
+
+    if (external_odometry_twist_in_world_frame_) {
+      odom.angular_velocity = toPx4Vector(enu_to_body_frd * angular_velocity);
+    }
+  }
+
+  pub_visual_odometry_->publish(odom);
+}// >>>
 
 // tmrPubOffboardControlMode() <<<
 void ApiNode::tmrPubOffboardControlMode() {
