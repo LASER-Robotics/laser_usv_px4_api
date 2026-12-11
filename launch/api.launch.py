@@ -2,7 +2,7 @@ from launch import LaunchDescription
 
 from launch.actions import DeclareLaunchArgument
 
-from launch.substitutions import PathJoinSubstitution, LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 
 from launch.actions import RegisterEventHandler, EmitEvent
 
@@ -28,13 +28,16 @@ def generate_launch_description():
         print("A variavel de ambiente NAMESPACE não está configurada!")
         return LaunchDescription()
 
-    # declared_arguments.append(
-    #     DeclareLaunchArgument(
-    #         'namespace',
-    #         default_value='',
-    #         description='Namespace for the API node.'
-    #     )
-    # ) 
+    use_sim_time = LaunchConfiguration('use_sim_time')
+    external_odometry_topic = LaunchConfiguration('external_odometry_topic')
+
+    declared_arguments.append(
+        DeclareLaunchArgument(
+            'namespace',
+            default_value='',
+            description='Namespace for the API node.'
+        )
+    ) 
 
     declared_arguments.append(
         DeclareLaunchArgument(
@@ -55,7 +58,7 @@ def generate_launch_description():
     declared_arguments.append(
         DeclareLaunchArgument(
             'external_odometry_topic',
-            default_value='external_odometry',
+            default_value='px4_api/external_odometry',
             description='ROS topic supplying external nav_msgs/msg/Odometry.'
         )
     )
@@ -64,7 +67,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'external_odometry_twist_in_world_frame',
             default_value='false',
-            description='Set true when the input twist is in world ENU, as in Gazebo P3D.'
+            description='Set true when the input twist is in world ENU.'
         )
     )
 
@@ -78,7 +81,7 @@ def generate_launch_description():
         namespace=namespace_env,
         output='screen',
         parameters=[api_file, {
-            'use_sim_time': LaunchConfiguration('use_sim_time'),
+            'use_sim_time': use_sim_time,
             'external_odometry.twist_in_world_frame': ParameterValue(
                 LaunchConfiguration('external_odometry_twist_in_world_frame'), value_type=bool),
         }],
@@ -93,7 +96,7 @@ def generate_launch_description():
             ('fmu/out/vehicle_odometry',    ['/', namespace_env, '/fmu/out/vehicle_odometry']),
             ('fmu/out/vehicle_control_mode', ['/', namespace_env, '/fmu/out/vehicle_control_mode']),
             ('odometry',                    ['/', namespace_env, '/odometry']),
-            ('external_odometry',           LaunchConfiguration('external_odometry_topic')),
+            ('px4_api/external_odometry',   external_odometry_topic),
             ('imu',                         ['/', namespace_env, '/imu']),
             ('actuators',                   ['/', namespace_env, '/actuators']),
             ('arm',                         ['/', namespace_env, '/px4_api/arm']),

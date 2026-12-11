@@ -184,10 +184,9 @@ void ApiNode::configPubSub() {
   pub_imu_ = this->create_publisher<sensor_msgs::msg::Imu>("imu", 10);
   pub_odometry_ = this->create_publisher<nav_msgs::msg::Odometry>("odometry", 10);
   sub_external_odometry_ = this->create_subscription<nav_msgs::msg::Odometry>(
-    "external_odometry", rclcpp::SensorDataQoS(),
+    "px4_api/external_odometry", rclcpp::SensorDataQoS(),
     std::bind(&ApiNode::subExternalOdometry, this, std::placeholders::_1));
-  pub_visual_odometry_ = this->create_publisher<px4_msgs::msg::VehicleOdometry>(
-    "fmu/in/vehicle_visual_odometry", 10);
+  pub_visual_odometry_ = this->create_publisher<px4_msgs::msg::VehicleOdometry>("fmu/in/vehicle_visual_odometry", 10);
 	pub_vehicle_command_ = this->create_publisher<px4_msgs::msg::VehicleCommand>("fmu/in/vehicle_command", 10);
 	pub_offboard_control_mode_ = this->create_publisher<px4_msgs::msg::OffboardControlMode>("fmu/in/offboard_control_mode", 10);
 	pub_actuator_motors_ = this->create_publisher<px4_msgs::msg::ActuatorMotors>("fmu/in/actuator_motors", 10);
@@ -221,7 +220,7 @@ void ApiNode::subActuators(const std_msgs::msg::Float32MultiArray::SharedPtr msg
     return;
   }
 
-	if (!offboard_is_enabled_) {
+	if (!_offboard_direct_actuator_ || !offboard_is_enabled_) {
     return;
   }
 
@@ -443,7 +442,7 @@ void ApiNode::tmrPubActuatorMotors() {
     return;
   }
 
-	if (!offboard_is_enabled_) {
+	if (!_offboard_direct_actuator_ || !offboard_is_enabled_) {
     return;
   }
 

@@ -5,10 +5,10 @@
       pub_actuator_motors: 500.0
     
     offboard: 
-      position: false  # to work with control manager
+      position: true  # behavior tree and control manager
       velocity: false
       acceleration: false
       attitude: false
       thrust_and_torque: false
       body_rate: false
-      direct_actuator: true  # to work with teleop
+      direct_actuator: false  # enable for teleop with position disabled
