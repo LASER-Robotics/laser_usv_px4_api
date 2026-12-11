@@ -2,7 +2,7 @@ from launch import LaunchDescription
 
 from launch.actions import DeclareLaunchArgument
 
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration, PathJoinSubstitution
 
 from launch.actions import RegisterEventHandler, EmitEvent
 
@@ -29,6 +29,7 @@ def generate_launch_description():
         return LaunchDescription()
 
     use_sim_time = LaunchConfiguration('use_sim_time')
+    px4_namespace = LaunchConfiguration('px4_namespace')
     external_odometry_topic = LaunchConfiguration('external_odometry_topic')
 
     declared_arguments.append(
@@ -44,6 +45,14 @@ def generate_launch_description():
             'use_sim_time',
             default_value='true',
             description='Whether use the simulation time.'
+        )
+    )
+
+    declared_arguments.append(
+        DeclareLaunchArgument(
+            'px4_namespace',
+            default_value=IfElseSubstitution(use_sim_time, namespace_env, '/'),
+            description='DDS namespace of the PX4 topics. Use / for topics at the root.'
         )
     )
 
@@ -74,6 +83,22 @@ def generate_launch_description():
     api_file = LaunchConfiguration('api_file')
     # namespace_arg = LaunchConfiguration('namespace')
 
+    fmu_topics = (
+        'fmu/in/trajectory_setpoint',
+        'fmu/in/vehicle_command',
+        'fmu/in/offboard_control_mode',
+        'fmu/in/actuator_motors',
+        'fmu/in/vehicle_visual_odometry',
+        'fmu/out/actuator_motors',
+        'fmu/out/sensor_combined',
+        'fmu/out/vehicle_odometry',
+        'fmu/out/vehicle_control_mode',
+    )
+    fmu_remappings = [
+        (topic, PathJoinSubstitution(['/', px4_namespace, topic]))
+        for topic in fmu_topics
+    ]
+
     api_lifecycle_node = LifecycleNode(
         package='laser_usv_px4_api',
         executable='api',
@@ -85,16 +110,7 @@ def generate_launch_description():
             'external_odometry.twist_in_world_frame': ParameterValue(
                 LaunchConfiguration('external_odometry_twist_in_world_frame'), value_type=bool),
         }],
-        remappings=[
-            ('fmu/in/trajectory_setpoint', ['/', namespace_env, '/fmu/in/trajectory_setpoint']),
-            ('fmu/in/vehicle_command',      ['/', namespace_env, '/fmu/in/vehicle_command']),
-            ('fmu/in/offboard_control_mode', ['/', namespace_env, '/fmu/in/offboard_control_mode']),
-            ('fmu/in/actuator_motors',      ['/', namespace_env, '/fmu/in/actuator_motors']),
-            ('fmu/in/vehicle_visual_odometry', ['/', namespace_env, '/fmu/in/vehicle_visual_odometry']),
-            ('fmu/out/actuator_motors',     ['/', namespace_env, '/fmu/out/actuator_motors']),
-            ('fmu/out/sensor_combined',     ['/', namespace_env, '/fmu/out/sensor_combined']),
-            ('fmu/out/vehicle_odometry',    ['/', namespace_env, '/fmu/out/vehicle_odometry']),
-            ('fmu/out/vehicle_control_mode', ['/', namespace_env, '/fmu/out/vehicle_control_mode']),
+        remappings=fmu_remappings + [
             ('odometry',                    ['/', namespace_env, '/odometry']),
             ('px4_api/external_odometry',   external_odometry_topic),
             ('imu',                         ['/', namespace_env, '/imu']),
